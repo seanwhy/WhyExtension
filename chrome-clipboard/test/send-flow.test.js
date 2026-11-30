@@ -31,6 +31,15 @@ test("readPageSelection prefers an active field selection", () => {
   assert.equal(readPageSelection(input), text);
 });
 
+test("readPageSelection runs from its source alone, as an injected page function", () => {
+  const fn = new Function(`return (${readPageSelection.toString()})`)();
+  const doc = {
+    activeElement: field("INPUT", "hello\nworld", 0, 11, "text"),
+    getSelection: () => "ignored",
+  };
+  assert.equal(fn(doc), "hello\nworld");
+});
+
 test("readPageSelection falls back when the field selection is collapsed or absent", () => {
   const collapsed = {
     activeElement: field("TEXTAREA", "hello\nworld", 2, 2),

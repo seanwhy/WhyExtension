@@ -6,13 +6,12 @@ export const SUCCESS_TOAST = "已发送到云剪贴板";
 export const MENU_ID = "send-cloud-clipboard";
 export const MENU_TITLE = "发送到云剪贴板";
 
-const FIELD_TYPES = new Set(["text", "search", "url", "tel", "password"]);
-
 export function readPageSelection(doc = globalThis.document) {
+  const fieldTypes = new Set(["text", "search", "url", "tel", "password"]);
   const active = doc?.activeElement;
   const tag = active?.tagName;
   const type = String(active?.type || "").toLowerCase();
-  const field = tag === "TEXTAREA" || (tag === "INPUT" && FIELD_TYPES.has(type));
+  const field = tag === "TEXTAREA" || (tag === "INPUT" && fieldTypes.has(type));
   if (field && active.selectionStart != null && active.selectionEnd != null && active.selectionStart !== active.selectionEnd) {
     return String(active.value).slice(active.selectionStart, active.selectionEnd);
   }
