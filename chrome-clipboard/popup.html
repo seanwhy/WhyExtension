@@ -1,0 +1,48 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>云剪贴板</title>
+  <link rel="stylesheet" href="popup.css">
+</head>
+<body>
+  <main>
+    <p class="mark">NetTransfer</p>
+    <h1>云剪贴板</h1>
+    <p id="lead"></p>
+
+    <section id="setup">
+      <label for="displayName">在云剪贴板上显示为</label>
+      <input id="displayName" type="text" maxlength="80" autocomplete="off" value="Chrome">
+      <p id="nameHint" class="hint"></p>
+
+      <button id="openPanel" type="button" class="secondary"></button>
+
+      <label for="code">注册码</label>
+      <textarea id="code" rows="3" spellcheck="false" placeholder="粘贴到这里"></textarea>
+      <p id="codeHint" class="hint"></p>
+
+      <button id="primary" type="button" class="primary"></button>
+    </section>
+
+    <section id="connected" hidden>
+      <p id="statusLine" class="status"></p>
+      <p id="nameLine"></p>
+      <p id="howTo"></p>
+      <button id="testSend" type="button" class="primary"></button>
+      <button id="reconnect" type="button" class="text"></button>
+    </section>
+
+    <p id="error" role="alert" hidden></p>
+
+    <button id="advancedToggle" type="button" class="text">高级</button>
+    <div id="advanced" hidden>
+      <label for="panelOrigin">面板地址</label>
+      <input id="panelOrigin" type="url" spellcheck="false" placeholder="https://vps.why.band">
+      <p class="hint">一般不用改。填了路径也会忽略，只用网站本身。</p>
+    </div>
+  </main>
+  <script type="module" src="popup.js"></script>
+</body>
+</html>

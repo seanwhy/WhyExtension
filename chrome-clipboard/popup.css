@@ -1,0 +1,141 @@
+:root {
+  color-scheme: light;
+  --ink: #1c1915;
+  --muted: #5e574e;
+  --paper: #f6f1e8;
+  --card: #fffdf8;
+  --line: #e2d9cc;
+  --green: #1f4b3a;
+  --green-press: #16382b;
+  --danger: #7a2e22;
+  --ok: #1f4b3a;
+}
+
+* { box-sizing: border-box; }
+
+body {
+  margin: 0;
+  min-height: 100%;
+  display: flex;
+  justify-content: center;
+  background: var(--paper);
+  color: var(--ink);
+  font: 15px/1.5 ui-sans-serif, "Segoe UI", "PingFang SC", "Noto Sans SC", sans-serif;
+}
+
+main {
+  width: min(360px, 100%);
+  min-width: 320px;
+  padding: 22px 20px 18px;
+}
+
+.mark {
+  margin: 0 0 4px;
+  color: var(--muted);
+  font-size: 12px;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}
+
+h1 {
+  margin: 0 0 8px;
+  font-size: 22px;
+  font-weight: 650;
+}
+
+#lead, #howTo, #nameLine {
+  margin: 0 0 14px;
+  color: var(--muted);
+}
+
+label {
+  display: block;
+  margin: 12px 0 6px;
+  font-weight: 600;
+}
+
+input, textarea {
+  width: 100%;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--card);
+  color: inherit;
+  font: inherit;
+  padding: 10px 12px;
+}
+
+textarea { resize: vertical; }
+
+input:read-only { background: #f3eee6; }
+
+.hint {
+  margin: 6px 0 0;
+  color: var(--muted);
+  font-size: 13px;
+}
+
+button {
+  font: inherit;
+  cursor: pointer;
+}
+
+.primary, .secondary {
+  width: 100%;
+  margin-top: 14px;
+  border-radius: 10px;
+  padding: 10px 12px;
+}
+
+.primary {
+  border: 0;
+  background: var(--green);
+  color: #f7f4ee;
+}
+
+.primary:hover { background: var(--green-press); }
+
+.primary:disabled {
+  cursor: progress;
+  opacity: 0.7;
+}
+
+.secondary {
+  border: 1px solid var(--line);
+  background: var(--card);
+  color: var(--ink);
+}
+
+.text {
+  display: block;
+  width: 100%;
+  margin-top: 8px;
+  border: 0;
+  background: transparent;
+  color: var(--muted);
+  text-align: left;
+  padding: 6px 0;
+}
+
+.status {
+  margin: 0 0 6px;
+  font-weight: 700;
+}
+
+#error {
+  margin: 14px 0 0;
+  padding: 10px 12px;
+  border-radius: 10px;
+  background: #f8ebe6;
+  color: var(--danger);
+  border: 1px solid #e7c8c0;
+}
+
+#error[data-kind="ok"] {
+  background: #e7f2ec;
+  color: var(--ok);
+  border-color: #c5ddd1;
+}
+
+#advanced {
+  margin-top: 4px;
+}
