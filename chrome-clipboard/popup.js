@@ -45,6 +45,9 @@ function apply(view) {
   $("setup").hidden = on;
   $("connected").hidden = !on;
   $("displayName").readOnly = on;
+  $("panelOrigin").readOnly = view.originLocked;
+  $("originHint").textContent = view.originHint;
+  $("originHint").hidden = !view.originHint;
 }
 
 async function load() {

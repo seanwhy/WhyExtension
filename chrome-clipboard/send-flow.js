@@ -21,7 +21,8 @@ export function readPageSelection(doc = globalThis.document) {
 
 export function decideContextAction({ enrolled, selectionText, pageText, pageOk }) {
   if (!enrolled) return { type: "open-setup" };
-  const prepared = prepareClipboardText(pageOk ? pageText : selectionText);
+  const sawPage = pageOk && pageText;
+  const prepared = prepareClipboardText(sawPage ? pageText : selectionText);
   if (!prepared.ok) {
     const message = prepared.reason === "empty"
       ? "没有选中文字。"

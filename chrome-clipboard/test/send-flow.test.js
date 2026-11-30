@@ -68,6 +68,10 @@ test("decideContextAction keeps page newlines and rejects blank or huge text", (
     { type: "push", text: "a\nb" },
   );
   assert.deepEqual(
+    decideContextAction({ enrolled: true, selectionText: "user@example.com", pageText: "", pageOk: true }),
+    { type: "push", text: "user@example.com" },
+  );
+  assert.deepEqual(
     decideContextAction({ enrolled: true, selectionText: "from-menu", pageText: "", pageOk: false }),
     { type: "push", text: "from-menu" },
   );

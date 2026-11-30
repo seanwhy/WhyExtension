@@ -20,6 +20,8 @@ export function popupView({ connected, connecting, displayName }) {
     statusLine: "已连接",
     howTo: "网页里选中文字，右键「发送到云剪贴板」。",
     nameLine: `这台浏览器在云剪贴板上显示为 ${name}`,
+    originLocked: false,
+    originHint: "",
   };
   if (connected) {
     return {
@@ -28,6 +30,8 @@ export function popupView({ connected, connecting, displayName }) {
       mode: "connected",
       primaryLabel: "连接",
       primaryDisabled: false,
+      originLocked: true,
+      originHint: "要换面板地址，请先重新连接。",
     };
   }
   if (connecting) {

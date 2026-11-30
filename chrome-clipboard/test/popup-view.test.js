@@ -32,6 +32,14 @@ test("connected view names this browser", () => {
   assert.equal(view.testLabel, "发送一句测试");
   assert.equal(view.reconnectLabel, "重新连接");
   assert.equal(view.nameLine, "这台浏览器在云剪贴板上显示为 家里的 Chrome");
+  assert.equal(view.originLocked, true);
+  assert.equal(view.originHint, "要换面板地址，请先重新连接。");
+});
+
+test("setup view still lets the panel address be edited", () => {
+  const view = popupView({ connected: false, connecting: false, displayName: "Chrome" });
+  assert.equal(view.originLocked, false);
+  assert.equal(view.originHint, "");
 });
 
 test("storage stays on this browser and disconnect clears the key", () => {
