@@ -1,0 +1,27 @@
+{
+  "manifest_version": 3,
+  "name": "云剪贴板",
+  "version": "1.0.0",
+  "description": "把网页里选中的文字发到 NetTransfer 云剪贴板",
+  "action": {
+    "default_title": "云剪贴板",
+    "default_popup": "popup.html",
+    "default_icon": {
+      "16": "icons/icon16.png",
+      "48": "icons/icon48.png",
+      "128": "icons/icon128.png"
+    }
+  },
+  "background": {
+    "service_worker": "background.js",
+    "type": "module"
+  },
+  "permissions": ["contextMenus", "storage", "scripting", "activeTab"],
+  "host_permissions": ["https://vps.why.band/*"],
+  "optional_host_permissions": ["https://*/*"],
+  "icons": {
+    "16": "icons/icon16.png",
+    "48": "icons/icon48.png",
+    "128": "icons/icon128.png"
+  }
+}
