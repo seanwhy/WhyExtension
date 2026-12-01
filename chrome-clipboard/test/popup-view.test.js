@@ -28,7 +28,7 @@ test("connected view names this browser", () => {
   const view = popupView({ connected: true, connecting: false, displayName: "家里的 Chrome" });
   assert.equal(view.mode, "connected");
   assert.equal(view.statusLine, "已连接");
-  assert.equal(view.howTo, "网页里选中文字，右键「发送到云剪贴板」。");
+  assert.equal(view.howTo, "选中文字后右键，可以发到云剪贴板。指到某台设备上，再选择复制、输入到光标，或在浏览器打开。");
   assert.equal(view.testLabel, "发送一句测试");
   assert.equal(view.reconnectLabel, "重新连接");
   assert.equal(view.nameLine, "这台浏览器在云剪贴板上显示为 家里的 Chrome");

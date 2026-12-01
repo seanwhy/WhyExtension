@@ -16,7 +16,7 @@
     "service_worker": "background.js",
     "type": "module"
   },
-  "permissions": ["contextMenus", "storage", "scripting", "activeTab"],
+  "permissions": ["contextMenus", "storage", "scripting", "activeTab", "clipboardWrite", "alarms"],
   "host_permissions": ["https://vps.why.band/*"],
   "optional_host_permissions": ["https://*/*"],
   "icons": {

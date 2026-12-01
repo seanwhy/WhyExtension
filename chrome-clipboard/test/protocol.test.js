@@ -4,6 +4,7 @@ import {
   DEFAULT_PANEL_ORIGIN,
   MAX_TEXT_BYTES,
   agentUrl,
+  buildKeyboardBody,
   buildClipboardBody,
   buildEnrollBody,
   explainFailure,
@@ -146,8 +147,66 @@ test("failure copy matches the cases a person can act on", () => {
   );
 });
 
+test("a list request signs GET over an empty body", async () => {
+  const signed = await signAgentRequest({
+    privateKeyJwk: VECTOR.privateJwk,
+    deviceId: VECTOR.deviceId,
+    body: "",
+    nonce: VECTOR.nonce,
+    timestamp: VECTOR.timestamp,
+    method: "GET",
+  });
+  const digestBytes = new Uint8Array(await crypto.subtle.digest("SHA-256", new Uint8Array()));
+  let binary = "";
+  for (const byte of digestBytes) binary += String.fromCharCode(byte);
+  const digest = btoa(binary);
+  assert.equal(signed.headers["X-NetTransfer-Body-Digest"], digest);
+  const publicKey = await crypto.subtle.importKey(
+    "jwk",
+    { kty: "OKP", crv: "Ed25519", x: VECTOR.privateJwk.x },
+    { name: "Ed25519" },
+    false,
+    ["verify"],
+  );
+  const signature = Uint8Array.from(atob(signed.headers["X-NetTransfer-Signature"]), (c) => c.charCodeAt(0));
+  const message = `v1:${VECTOR.deviceId}:${VECTOR.timestamp}:${VECTOR.nonce}:GET:${digest}`;
+  const ok = await crypto.subtle.verify({ name: "Ed25519" }, publicKey, signature, new TextEncoder().encode(message));
+  assert.equal(ok, true);
+});
+
+test("reading the list explains auth failures without saying the send failed", () => {
+  const origin = "https://vps.why.band";
+  assert.equal(
+    explainFailure({ phase: "list", status: 401, serverMessage: "签名验证失败", origin }),
+    "没读到最近的内容。请先确认系统时间是自动同步的，然后再试。若仍失败，请重新连接。",
+  );
+  assert.equal(
+    explainFailure({ phase: "list", status: 500, serverMessage: "读取剪切板失败", origin }),
+    "没读到最近的内容：读取剪切板失败",
+  );
+});
+
 test("agent urls and host permissions use the origin only", () => {
   assert.equal(agentUrl("https://vps.why.band", "enroll"), "https://vps.why.band/api/agent/v1/enroll");
   assert.equal(agentUrl("https://vps.why.band/", "clipboard"), "https://vps.why.band/api/agent/v1/clipboard");
+  assert.equal(agentUrl("https://vps.why.band", "devices"), "https://vps.why.band/api/agent/v1/devices");
+  assert.equal(agentUrl("https://vps.why.band", "keyboard"), "https://vps.why.band/api/agent/v1/keyboard/send");
   assert.equal(hostPermissionPattern("https://vps.why.band"), "https://vps.why.band/*");
+});
+
+test("a device send is one text event for that device", () => {
+  assert.equal(
+    buildKeyboardBody({ targetDeviceId: "dev-win", text: "你好\n" }),
+    '{"apiVersion":1,"targetDeviceId":"dev-win","events":[{"action":"text","text":"你好\\n"}]}',
+  );
+  assert.equal(
+    buildKeyboardBody({ targetDeviceId: "dev-mac", text: "https://vps.why.band", action: "open-url" }),
+    '{"apiVersion":1,"targetDeviceId":"dev-mac","events":[{"action":"gesture","gesture":"open-url","text":"https://vps.why.band"}]}',
+  );
+  const origin = "https://vps.why.band";
+  assert.equal(
+    explainFailure({ phase: "deliver", status: 404, serverMessage: "目标设备不存在或已撤销", origin }),
+    "这台设备不在了，或已经被撤销。请重新选择。",
+  );
+  assert.match(explainFailure({ phase: "devices", status: 401, serverMessage: "签名验证失败", origin }), /^没读到设备/);
 });

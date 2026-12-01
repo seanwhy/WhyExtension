@@ -11,7 +11,7 @@ test("manifest is a loadable clipboard extension", () => {
   assert.equal(manifest.action.default_popup, "popup.html");
   assert.equal(manifest.background.service_worker, "background.js");
   assert.equal(manifest.background.type, "module");
-  for (const permission of ["contextMenus", "storage", "scripting", "activeTab"]) {
+  for (const permission of ["contextMenus", "storage", "scripting", "activeTab", "clipboardWrite", "alarms"]) {
     assert.ok(manifest.permissions.includes(permission));
   }
   assert.deepEqual(manifest.host_permissions, ["https://vps.why.band/*"]);

@@ -8,12 +8,17 @@ import {
   normalizeEnrollmentCode,
   normalizePanelOrigin,
 } from "./protocol.js";
+import { clipboardCard, recentItems } from "./clipboard-list.js";
+import { chosenTarget, destinationHint, deviceChoices } from "./device-target.js";
 import { RECONNECT_CONFIRM, STORAGE_AREA, disconnectPatch, popupView } from "./popup-view.js";
 
 const $ = (id) => document.getElementById(id);
 const store = () => chrome.storage[STORAGE_AREA];
 
 let connecting = false;
+let recentTicket = 0;
+const copyTimers = new WeakMap();
+const COPY_DONE_MS = 1500;
 
 function bytesToBase64(bytes) {
   let binary = "";
@@ -31,19 +36,24 @@ function showMessage(text, kind = "error") {
 function apply(view) {
   document.querySelector("h1").textContent = view.heading;
   $("lead").textContent = view.lead;
+  $("lead").hidden = view.mode === "connected";
   $("nameHint").textContent = view.nameHint;
   $("codeHint").textContent = view.codeHint;
   $("openPanel").textContent = view.openPanelLabel;
   $("primary").textContent = view.primaryLabel;
   $("primary").disabled = view.primaryDisabled;
   $("statusLine").textContent = view.statusLine;
-  $("nameLine").textContent = view.nameLine;
+  $("who").textContent = $("displayName").value.trim() || "Chrome";
   $("howTo").textContent = view.howTo;
   $("testSend").textContent = view.testLabel;
+  $("testSend").dataset.cloud = view.testLabel;
   $("reconnect").textContent = view.reconnectLabel;
   const on = view.mode === "connected";
+  $("who").hidden = !on;
+  $("statusLine").hidden = !on;
   $("setup").hidden = on;
   $("connected").hidden = !on;
+  setDestOpen(false);
   $("displayName").readOnly = on;
   $("panelOrigin").readOnly = view.originLocked;
   $("originHint").textContent = view.originHint;
@@ -60,11 +70,246 @@ async function load() {
     connecting,
     displayName: normalizeDisplayName($("displayName").value),
   }));
+  if (connected && !connecting) {
+    await refreshRecent();
+    await refreshDevices();
+  } else clearRecent();
+}
+
+function setRecentState(text, kind = "") {
+  const el = $("recentState");
+  el.textContent = text || "";
+  el.hidden = !text;
+  el.dataset.kind = text ? kind : "";
+}
+
+function clearRecent() {
+  recentTicket += 1;
+  $("recentList").replaceChildren();
+  $("recentList").removeAttribute("aria-busy");
+  setRecentState("");
+  $("refreshRecent").disabled = false;
+}
+
+async function writeClipboard(text) {
+  if (navigator.clipboard?.writeText) {
+    try {
+      await navigator.clipboard.writeText(text);
+      return true;
+    } catch {
+      // The popup can still copy through a short-lived selection.
+    }
+  }
+  const area = document.createElement("textarea");
+  area.value = text;
+  area.setAttribute("readonly", "");
+  area.style.position = "fixed";
+  area.style.opacity = "0";
+  document.body.append(area);
+  area.focus();
+  area.select();
+  let ok = false;
+  try {
+    ok = document.execCommand("copy");
+  } catch {
+    ok = false;
+  }
+  area.remove();
+  return ok;
+}
+
+function markCopied(button) {
+  button.textContent = "已复制";
+  button.classList.add("done");
+  const previous = copyTimers.get(button);
+  if (previous) window.clearTimeout(previous);
+  copyTimers.set(button, window.setTimeout(() => {
+    button.textContent = button.dataset.copyLabel || "复制";
+    button.classList.remove("done");
+  }, COPY_DONE_MS));
+}
+
+async function copyCard(card, button) {
+  if (!card.canCopy) return;
+  const ok = await writeClipboard(card.copyText);
+  if (!ok) {
+    showMessage("没复制成功，请再点一次");
+    return;
+  }
+  showMessage("");
+  markCopied(button);
+}
+
+function renderRecent(items) {
+  const list = $("recentList");
+  list.replaceChildren();
+  const cards = recentItems(items).map((item) => clipboardCard(item));
+  if (!cards.length) {
+    setRecentState("最近还没有内容。选中网页文字，右键就能发过来。");
+    return;
+  }
+  setRecentState("");
+  for (const card of cards) {
+    const article = document.createElement("article");
+    article.className = card.canCopy ? "clip copyable" : "clip";
+
+    const text = document.createElement("div");
+    text.className = "clip-text";
+
+    const preview = document.createElement("p");
+    preview.className = "clip-preview";
+    preview.textContent = card.preview;
+
+    const meta = document.createElement("p");
+    meta.className = "clip-meta";
+    meta.textContent = card.meta;
+
+    text.append(preview, meta);
+    article.append(text);
+    if (card.canCopy) {
+      const button = document.createElement("button");
+      button.type = "button";
+      button.className = "clip-copy";
+      button.dataset.copyLabel = card.copyLabel;
+      button.textContent = card.copyLabel;
+      button.addEventListener("click", (event) => {
+        event.stopPropagation();
+        copyCard(card, button);
+      });
+      article.addEventListener("click", () => {
+        const selected = String(window.getSelection?.() || "").trim();
+        if (selected) return;
+        copyCard(card, button);
+      });
+      article.append(button);
+    }
+    list.append(article);
+  }
+}
+
+async function refreshRecent() {
+  const ticket = ++recentTicket;
+  setRecentState("正在读取…");
+  $("recentList").setAttribute("aria-busy", "true");
+  $("refreshRecent").disabled = true;
+  try {
+    const response = await chrome.runtime.sendMessage({ type: "list-clipboard" });
+    if (ticket !== recentTicket) return;
+    if (!response?.ok) {
+      setRecentState(response?.message || "没读到最近的内容。请稍后再试。", "error");
+      return;
+    }
+    renderRecent(response.items);
+  } catch {
+    if (ticket !== recentTicket) return;
+    setRecentState("没读到最近的内容。请稍后再试。", "error");
+  } finally {
+    if (ticket === recentTicket) {
+      $("recentList").removeAttribute("aria-busy");
+      $("refreshRecent").disabled = false;
+    }
+  }
+}
+
+function setDestOpen(open) {
+  $("connected").classList.toggle("picking", open);
+  $("destMenu").hidden = !open;
+  $("destToggle").setAttribute("aria-expanded", String(open));
+}
+
+function applyDest(choice) {
+  const cloud = !choice || choice.cloud || !choice.id;
+  $("destName").textContent = cloud ? "云剪贴板" : choice.name;
+  $("destHint").textContent = destinationHint(cloud ? { cloud: true } : choice);
+  $("testSend").textContent = cloud
+    ? ($("testSend").dataset.cloud || "发送一句测试")
+    : `发到${choice.name}`;
+}
+
+function renderDest(choices, selectedId, note) {
+  const menu = $("destMenu");
+  menu.replaceChildren();
+  for (const choice of choices) {
+    const button = document.createElement("button");
+    button.type = "button";
+    button.className = "device";
+    button.setAttribute("role", "radio");
+    button.dataset.id = choice.id;
+    button.disabled = !choice.canSend && !choice.cloud;
+    button.setAttribute("aria-checked", String(choice.id === selectedId));
+    const strong = document.createElement("strong");
+    strong.textContent = choice.name;
+    const small = document.createElement("small");
+    small.textContent = choice.hint;
+    const span = document.createElement("span");
+    span.append(strong, document.createElement("br"), small);
+    button.append(span);
+    if (!button.disabled) {
+      button.addEventListener("click", () => selectDest(choice));
+    }
+    menu.append(button);
+  }
+  if (note) {
+    const p = document.createElement("p");
+    p.className = "menu-note";
+    p.textContent = note;
+    menu.append(p);
+  }
+}
+
+async function selectDest(choice) {
+  await store().set({
+    targetDeviceId: choice.id,
+    targetDeviceName: choice.name,
+    targetPlatform: choice.platform || "",
+  });
+  for (const el of $("destMenu").querySelectorAll(".device")) {
+    el.setAttribute("aria-checked", String(el.dataset.id === choice.id));
+  }
+  applyDest(choice);
+  setDestOpen(false);
+}
+
+async function refreshDevices() {
+  const saved = await store().get(["deviceId", "targetDeviceId", "targetDeviceName", "targetPlatform"]);
+  const response = await chrome.runtime.sendMessage({ type: "list-devices" }).catch(() => null);
+  const ok = Boolean(response?.ok);
+  const choices = deviceChoices(ok ? response.devices : [], saved.deviceId || "");
+  if (!ok) {
+    const kept = saved.targetDeviceId
+      ? { id: saved.targetDeviceId, name: saved.targetDeviceName || "这台设备", cloud: false }
+      : choices[0];
+    renderDest(choices, kept.id || "", response?.message || "没读到设备。请稍后再试。");
+    applyDest(kept);
+    return;
+  }
+  const selected = chosenTarget(choices, saved.targetDeviceId);
+  if ((saved.targetDeviceId || "") !== selected.id || saved.targetDeviceName !== selected.name || (saved.targetPlatform || "") !== (selected.platform || "")) {
+    await store().set({
+      targetDeviceId: selected.id,
+      targetDeviceName: selected.name,
+      targetPlatform: selected.platform || "",
+    });
+  }
+  renderDest(choices, selected.id, "");
+  applyDest(selected);
 }
 
 function currentOrigin() {
   return normalizePanelOrigin($("panelOrigin").value);
 }
+
+$("destToggle").addEventListener("click", async () => {
+  const willOpen = $("destMenu").hidden;
+  setDestOpen(willOpen);
+  if (willOpen) await refreshDevices();
+});
+
+$("connected").addEventListener("click", (event) => {
+  if ($("destMenu").hidden) return;
+  if (event.target.closest("#destMenu, #destToggle")) return;
+  setDestOpen(false);
+});
 
 $("advancedToggle").addEventListener("click", () => {
   $("advanced").hidden = !$("advanced").hidden;
@@ -160,11 +405,16 @@ $("testSend").addEventListener("click", async () => {
       return;
     }
     showMessage(response.message, response.ok ? "ok" : "error");
+    if (response.ok) await refreshRecent();
   } catch {
     showMessage("没发送成功：请稍后再试");
   } finally {
     $("testSend").disabled = false;
   }
+});
+
+$("refreshRecent").addEventListener("click", () => {
+  refreshRecent();
 });
 
 $("reconnect").addEventListener("click", async () => {

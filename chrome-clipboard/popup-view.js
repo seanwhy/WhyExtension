@@ -18,7 +18,7 @@ export function popupView({ connected, connecting, displayName }) {
     testLabel: "发送一句测试",
     reconnectLabel: "重新连接",
     statusLine: "已连接",
-    howTo: "网页里选中文字，右键「发送到云剪贴板」。",
+    howTo: "选中文字后右键，可以发到云剪贴板。指到某台设备上，再选择复制、输入到光标，或在浏览器打开。",
     nameLine: `这台浏览器在云剪贴板上显示为 ${name}`,
     originLocked: false,
     originHint: "",

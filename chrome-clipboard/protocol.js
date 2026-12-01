@@ -57,10 +57,26 @@ export function buildEnrollBody({ code, publicKeyB64, hostname }) {
   });
 }
 
+export function buildKeyboardBody({ targetDeviceId, text, action }) {
+  const event = !action || action === "cursor"
+    ? { action: "text", text }
+    : { action: "gesture", gesture: action, text };
+  return JSON.stringify({
+    apiVersion: API_VERSION,
+    targetDeviceId,
+    events: [event],
+  });
+}
+
 export function agentUrl(origin, kind) {
   const base = String(origin).replace(/\/+$/, "");
-  const path = kind === "enroll" ? "/api/agent/v1/enroll" : "/api/agent/v1/clipboard";
-  return base + path;
+  const paths = {
+    enroll: "/api/agent/v1/enroll",
+    clipboard: "/api/agent/v1/clipboard",
+    devices: "/api/agent/v1/devices",
+    keyboard: "/api/agent/v1/keyboard/send",
+  };
+  return base + paths[kind];
 }
 
 export function hostPermissionPattern(origin) {
@@ -72,13 +88,25 @@ export function explainFailure({ phase, status, serverMessage, origin }) {
   if (phase === "enroll" && status === 403) {
     return "这个注册码不能用了。它可能已过期、已用过，或粘贴不完整。请回面板重新生成一个。";
   }
+  if (phase === "list" && status === 401) {
+    return "没读到最近的内容。请先确认系统时间是自动同步的，然后再试。若仍失败，请重新连接。";
+  }
   if (phase === "push" && status === 401) {
     return "服务器没有接受这次发送。请先确认系统时间是自动同步的，然后再试。若仍失败，请重新连接。";
   }
-  if (phase === "push" && status === 403) {
+  if (phase === "deliver" && status === 401) {
+    return "没发到这台设备。请先确认系统时间是自动同步的，然后再试。若仍失败，请重新连接。";
+  }
+  if (phase === "deliver" && status === 404) {
+    return "这台设备不在了，或已经被撤销。请重新选择。";
+  }
+  if (phase === "devices" && status === 401) {
+    return "没读到设备。请先确认系统时间是自动同步的，然后再试。若仍失败，请重新连接。";
+  }
+  if ((phase === "push" || phase === "list" || phase === "deliver" || phase === "devices") && status === 403) {
     return "这台浏览器在面板上已被撤销。请重新连接。";
   }
-  if (phase === "push" && status === 410) {
+  if ((phase === "push" || phase === "list" || phase === "deliver" || phase === "devices") && status === 410) {
     return "这台浏览器在面板上已被删除。请重新连接。";
   }
   if (phase === "push" && status === 413) {
@@ -86,6 +114,9 @@ export function explainFailure({ phase, status, serverMessage, origin }) {
   }
   if (phase === "push" && status === 400 && serverMessage === "没有文字内容") return "没有选中文字。";
   const detail = String(serverMessage || "").trim();
+  if (phase === "list") return detail ? `没读到最近的内容：${detail}` : "没读到最近的内容：请稍后再试";
+  if (phase === "devices") return detail ? `没读到设备：${detail}` : "没读到设备：请稍后再试";
+  if (phase === "deliver") return detail ? `没发到这台设备：${detail}` : "没发到这台设备：请稍后再试";
   return detail ? `没发送成功：${detail}` : "没发送成功：请稍后再试";
 }
 
@@ -95,10 +126,10 @@ function bytesToBase64(bytes) {
   return btoa(binary);
 }
 
-export async function signAgentRequest({ privateKeyJwk, deviceId, body, nonce, timestamp }) {
+export async function signAgentRequest({ privateKeyJwk, deviceId, body, nonce, timestamp, method = "POST" }) {
   const digestBytes = new Uint8Array(await crypto.subtle.digest("SHA-256", encoder.encode(body)));
   const digest = bytesToBase64(digestBytes);
-  const message = `v1:${deviceId}:${timestamp}:${nonce}:POST:${digest}`;
+  const message = `v1:${deviceId}:${timestamp}:${nonce}:${method}:${digest}`;
   const key = await crypto.subtle.importKey(
     "jwk",
     privateKeyJwk,

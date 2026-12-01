@@ -32,8 +32,8 @@ export function decideContextAction({ enrolled, selectionText, pageText, pageOk 
   return { type: "push", text: prepared.text };
 }
 
-export function toastMessage({ ok, explain }) {
-  if (ok) return { message: SUCCESS_TOAST, durationMs: TOAST_MS };
+export function toastMessage({ ok, explain, success }) {
+  if (ok) return { message: success || SUCCESS_TOAST, durationMs: TOAST_MS };
   return { message: explain, durationMs: TOAST_MS };
 }
 

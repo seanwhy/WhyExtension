@@ -1,15 +1,23 @@
 import {
+  CLOUD_NAME,
+  contextMenuItems,
+  deliverResult,
+  deviceChoices,
+  menuTarget,
+  menuTitle,
+  prepareDeviceAction,
+} from "./device-target.js";
+import {
   DEFAULT_PANEL_ORIGIN,
   agentUrl,
   buildClipboardBody,
+  buildKeyboardBody,
   explainFailure,
   prepareClipboardText,
   signAgentRequest,
 } from "./protocol.js";
 import { STORAGE_AREA } from "./popup-view.js";
 import {
-  MENU_ID,
-  MENU_TITLE,
   SUCCESS_TOAST,
   TEST_TEXT,
   badgeText,
@@ -29,20 +37,88 @@ function bytesToBase64(bytes) {
   return btoa(binary);
 }
 
-chrome.runtime.onInstalled.addListener(() => {
-  chrome.contextMenus.create({
-    id: MENU_ID,
-    title: MENU_TITLE,
-    contexts: ["selection"],
+let menuItems = contextMenuItems([]);
+let menuChain = Promise.resolve();
+
+function createMenuItem(item) {
+  return new Promise((resolve) => {
+    chrome.contextMenus.create({
+      id: item.id,
+      title: item.title,
+      contexts: ["selection"],
+      ...(item.parentId ? { parentId: item.parentId } : {}),
+    }, () => {
+      void chrome.runtime.lastError;
+      resolve();
+    });
   });
+}
+
+function removeMenuItems() {
+  return new Promise((resolve) => {
+    chrome.contextMenus.removeAll(() => resolve());
+  });
+}
+
+async function publishMenu(choices) {
+  menuItems = contextMenuItems(choices);
+  await removeMenuItems();
+  for (const item of menuItems) await createMenuItem(item);
+}
+
+function enqueueMenu(task) {
+  const job = menuChain.then(task);
+  menuChain = job.catch(() => {});
+  return job;
+}
+
+async function refreshMenu() {
+  return enqueueMenu(async () => {
+    const config = await loadConfig();
+    if (!config.enrolled) {
+      await publishMenu([]);
+      return;
+    }
+    const listed = await listDevices(config);
+    if (!listed.ok) return;
+    await publishMenu(deviceChoices(listed.devices, config.deviceId));
+  });
+}
+
+chrome.runtime.onInstalled.addListener(() => {
+  refreshMenu();
 });
+chrome.runtime.onStartup.addListener(() => {
+  refreshMenu();
+});
+chrome.storage.onChanged.addListener((changes, area) => {
+  if (area === STORAGE_AREA && (changes.deviceId || changes.privateKeyJwk || changes.panelOrigin)) {
+    refreshMenu();
+  }
+});
+chrome.alarms.create("refresh-send-menu", { periodInMinutes: 2 });
+chrome.alarms.onAlarm.addListener((alarm) => {
+  if (alarm.name === "refresh-send-menu") refreshMenu();
+});
+refreshMenu();
 
 async function loadConfig() {
-  const saved = await store().get(["panelOrigin", "displayName", "deviceId", "privateKeyJwk"]);
+  const saved = await store().get([
+    "panelOrigin",
+    "displayName",
+    "deviceId",
+    "privateKeyJwk",
+    "targetDeviceId",
+    "targetDeviceName",
+    "targetPlatform",
+  ]);
   return {
     ...saved,
     panelOrigin: saved.panelOrigin || DEFAULT_PANEL_ORIGIN,
     displayName: saved.displayName || "Chrome",
+    targetDeviceId: saved.targetDeviceId || "",
+    targetDeviceName: saved.targetDeviceName || CLOUD_NAME,
+    targetPlatform: saved.targetPlatform || "",
     enrolled: Boolean(saved.deviceId && saved.privateKeyJwk),
   };
 }
@@ -83,8 +159,139 @@ async function pushText(config, text) {
   }
 }
 
+async function listClipboard(config) {
+  const body = "";
+  const nonce = bytesToBase64(crypto.getRandomValues(new Uint8Array(16)));
+  const timestamp = Math.floor(Date.now() / 1000);
+  const signed = await signAgentRequest({
+    privateKeyJwk: config.privateKeyJwk,
+    deviceId: config.deviceId,
+    body,
+    nonce,
+    timestamp,
+    method: "GET",
+  });
+  try {
+    const response = await fetch(agentUrl(config.panelOrigin, "clipboard"), {
+      method: "GET",
+      headers: signed.headers,
+    });
+    const data = await response.json().catch(() => ({}));
+    if (response.status !== 200 || !Array.isArray(data.items)) {
+      return {
+        ok: false,
+        items: [],
+        message: explainFailure({
+          phase: "list",
+          status: response.status,
+          serverMessage: data.error || "",
+          origin: config.panelOrigin,
+        }),
+      };
+    }
+    return { ok: true, items: data.items, message: "" };
+  } catch {
+    return {
+      ok: false,
+      items: [],
+      message: explainFailure({ phase: "list", status: 0, serverMessage: "", origin: config.panelOrigin }),
+    };
+  }
+}
+
+async function signedFetch(config, { kind, method, body }) {
+  const nonce = bytesToBase64(crypto.getRandomValues(new Uint8Array(16)));
+  const timestamp = Math.floor(Date.now() / 1000);
+  const signed = await signAgentRequest({
+    privateKeyJwk: config.privateKeyJwk,
+    deviceId: config.deviceId,
+    body,
+    nonce,
+    timestamp,
+    method,
+  });
+  const headers = method === "GET"
+    ? signed.headers
+    : { "Content-Type": "application/json", ...signed.headers };
+  return fetch(agentUrl(config.panelOrigin, kind), {
+    method,
+    headers,
+    body: method === "GET" ? undefined : signed.body,
+  });
+}
+
+async function sendToDevice(config, text) {
+  const name = config.targetDeviceName || "这台设备";
+  const action = config.targetAction || "cursor";
+  const prepared = prepareDeviceAction(action, text);
+  if (!prepared.ok) return { ok: false, message: prepared.message };
+  const body = buildKeyboardBody({
+    targetDeviceId: config.targetDeviceId,
+    text: prepared.text,
+    action: prepared.wireAction,
+  });
+  try {
+    const response = await signedFetch(config, { kind: "keyboard", method: "POST", body });
+    const data = await response.json().catch(() => ({}));
+    const delivered = deliverResult({
+      name,
+      status: response.status,
+      accepted: Number(data.accepted) || 0,
+      receiverActive: Boolean(data.receiverActive),
+      action,
+      platform: config.targetPlatform || "",
+    });
+    if (delivered.message) return delivered;
+    return {
+      ok: false,
+      message: explainFailure({
+        phase: "deliver",
+        status: response.status,
+        serverMessage: data.error || "",
+        origin: config.panelOrigin,
+      }),
+    };
+  } catch {
+    return {
+      ok: false,
+      message: explainFailure({ phase: "deliver", status: 0, serverMessage: "", origin: config.panelOrigin }),
+    };
+  }
+}
+
+async function listDevices(config) {
+  try {
+    const response = await signedFetch(config, { kind: "devices", method: "GET", body: "" });
+    const data = await response.json().catch(() => ({}));
+    if (response.status !== 200 || !Array.isArray(data.devices)) {
+      return {
+        ok: false,
+        devices: [],
+        message: explainFailure({
+          phase: "devices",
+          status: response.status,
+          serverMessage: data.error || "",
+          origin: config.panelOrigin,
+        }),
+      };
+    }
+    return { ok: true, devices: data.devices, message: "" };
+  } catch {
+    return {
+      ok: false,
+      devices: [],
+      message: explainFailure({ phase: "devices", status: 0, serverMessage: "", origin: config.panelOrigin }),
+    };
+  }
+}
+
+async function deliverText(config, text) {
+  if (config.targetDeviceId) return sendToDevice(config, text);
+  return pushText(config, text);
+}
+
 async function present(tab, frameId, ok, message) {
-  const toast = toastMessage({ ok, explain: message });
+  const toast = toastMessage({ ok, explain: message, success: message });
   if (tab?.id) {
     try {
       await chrome.scripting.executeScript({
@@ -103,12 +310,15 @@ async function present(tab, frameId, ok, message) {
   await chrome.action.setTitle({ title: toast.message });
   setTimeout(() => {
     chrome.action.setBadgeText({ text: "" });
-    chrome.action.setTitle({ title: MENU_TITLE });
+    store().get(["targetDeviceName"]).then((saved) => {
+      chrome.action.setTitle({ title: menuTitle(saved.targetDeviceName) });
+    });
   }, toast.durationMs);
 }
 
 chrome.contextMenus.onClicked.addListener(async (info, tab) => {
-  if (info.menuItemId !== MENU_ID) return;
+  const target = menuTarget(info.menuItemId, menuItems);
+  if (!target) return;
   const config = await loadConfig();
   if (!config.enrolled) {
     await openSetup(chrome);
@@ -141,13 +351,46 @@ chrome.contextMenus.onClicked.addListener(async (info, tab) => {
     return;
   }
   const prepared = prepareClipboardText(action.text);
-  const result = prepared.ok
-    ? await pushText(config, prepared.text)
-    : { ok: false, message: "没有选中文字。" };
+  const result = !prepared.ok
+    ? { ok: false, message: "没有选中文字。" }
+    : target.kind === "device"
+      ? await sendToDevice({
+        ...config,
+        targetDeviceId: target.id,
+        targetDeviceName: target.name,
+        targetAction: target.action,
+        targetPlatform: target.platform,
+      }, prepared.text)
+      : await pushText(config, prepared.text);
   await present(tab, info.frameId, result.ok, result.message);
 });
 
 chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
+  if (message?.type === "list-devices") {
+    (async () => {
+      const config = await loadConfig();
+      if (!config.enrolled) {
+        sendResponse({ ok: false, devices: [], message: "请先连接云剪贴板" });
+        await enqueueMenu(() => publishMenu([]));
+        return;
+      }
+      const listed = await listDevices(config);
+      sendResponse(listed);
+      if (listed.ok) await enqueueMenu(() => publishMenu(deviceChoices(listed.devices, config.deviceId)));
+    })();
+    return true;
+  }
+  if (message?.type === "list-clipboard") {
+    (async () => {
+      const config = await loadConfig();
+      if (!config.enrolled) {
+        sendResponse({ ok: false, items: [], message: "请先连接云剪贴板" });
+        return;
+      }
+      sendResponse(await listClipboard(config));
+    })();
+    return true;
+  }
   if (message?.type !== "test-push") return undefined;
   (async () => {
     const config = await loadConfig();
@@ -157,9 +400,12 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
     }
     const prepared = prepareClipboardText(TEST_TEXT);
     const result = prepared.ok
-      ? await pushText(config, prepared.text)
+      ? await deliverText(config, prepared.text)
       : { ok: false, message: "没有选中文字。" };
-    sendResponse({ ok: result.ok, message: toastMessage({ ok: result.ok, explain: result.message }).message });
+    sendResponse({
+      ok: result.ok,
+      message: toastMessage({ ok: result.ok, explain: result.message, success: result.message }).message,
+    });
   })();
   return true;
 });

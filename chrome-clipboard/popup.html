@@ -8,8 +8,13 @@
 </head>
 <body>
   <main>
-    <p class="mark">NetTransfer</p>
-    <h1>云剪贴板</h1>
+    <header class="head">
+      <div>
+        <h1>云剪贴板</h1>
+        <p id="who" hidden></p>
+      </div>
+      <p id="statusLine" class="pill" hidden></p>
+    </header>
     <p id="lead"></p>
 
     <section id="setup">
@@ -27,8 +32,20 @@
     </section>
 
     <section id="connected" hidden>
-      <p id="statusLine" class="status"></p>
-      <p id="nameLine"></p>
+      <div class="dest-block">
+        <button id="destToggle" type="button" class="dest" aria-expanded="false">
+          <span><small>发到</small> <strong id="destName">云剪贴板</strong></span>
+          <span aria-hidden="true">▾</span>
+        </button>
+        <p id="destHint" class="dest-hint">所有设备都能看到</p>
+        <div id="destMenu" class="menu" hidden role="radiogroup" aria-label="发到"></div>
+      </div>
+      <div class="recent-head">
+        <h2>最近 3 条</h2>
+        <button id="refreshRecent" type="button">刷新</button>
+      </div>
+      <p id="recentState" class="hint" aria-live="polite"></p>
+      <div id="recentList"></div>
       <p id="howTo"></p>
       <button id="testSend" type="button" class="primary"></button>
       <button id="reconnect" type="button" class="text"></button>
