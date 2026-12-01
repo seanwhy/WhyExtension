@@ -262,6 +262,8 @@ async function selectDest(choice) {
     targetDeviceId: choice.id,
     targetDeviceName: choice.name,
     targetPlatform: choice.platform || "",
+    targetTextSupported: choice.cloud ? true : choice.textSupported !== false,
+    targetGestures: choice.cloud ? [] : (Array.isArray(choice.gestures) ? choice.gestures : []),
   });
   for (const el of $("destMenu").querySelectorAll(".device")) {
     el.setAttribute("aria-checked", String(el.dataset.id === choice.id));
@@ -271,24 +273,48 @@ async function selectDest(choice) {
 }
 
 async function refreshDevices() {
-  const saved = await store().get(["deviceId", "targetDeviceId", "targetDeviceName", "targetPlatform"]);
+  const saved = await store().get([
+    "deviceId",
+    "targetDeviceId",
+    "targetDeviceName",
+    "targetPlatform",
+    "targetTextSupported",
+    "targetGestures",
+  ]);
   const response = await chrome.runtime.sendMessage({ type: "list-devices" }).catch(() => null);
   const ok = Boolean(response?.ok);
   const choices = deviceChoices(ok ? response.devices : [], saved.deviceId || "");
   if (!ok) {
     const kept = saved.targetDeviceId
-      ? { id: saved.targetDeviceId, name: saved.targetDeviceName || "这台设备", cloud: false }
+      ? {
+        id: saved.targetDeviceId,
+        name: saved.targetDeviceName || "这台设备",
+        cloud: false,
+        textSupported: saved.targetTextSupported !== false,
+        gestures: Array.isArray(saved.targetGestures) ? saved.targetGestures : [],
+      }
       : choices[0];
     renderDest(choices, kept.id || "", response?.message || "没读到设备。请稍后再试。");
     applyDest(kept);
     return;
   }
   const selected = chosenTarget(choices, saved.targetDeviceId);
-  if ((saved.targetDeviceId || "") !== selected.id || saved.targetDeviceName !== selected.name || (saved.targetPlatform || "") !== (selected.platform || "")) {
+  const nextTextSupported = selected.cloud ? true : selected.textSupported !== false;
+  const nextGestures = selected.cloud ? [] : (Array.isArray(selected.gestures) ? selected.gestures : []);
+  const savedGestures = Array.isArray(saved.targetGestures) ? saved.targetGestures : [];
+  if (
+    (saved.targetDeviceId || "") !== selected.id ||
+    saved.targetDeviceName !== selected.name ||
+    (saved.targetPlatform || "") !== (selected.platform || "") ||
+    (saved.targetTextSupported !== false) !== nextTextSupported ||
+    JSON.stringify(savedGestures) !== JSON.stringify(nextGestures)
+  ) {
     await store().set({
       targetDeviceId: selected.id,
       targetDeviceName: selected.name,
       targetPlatform: selected.platform || "",
+      targetTextSupported: nextTextSupported,
+      targetGestures: nextGestures,
     });
   }
   renderDest(choices, selected.id, "");

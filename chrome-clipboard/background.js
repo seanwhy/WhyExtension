@@ -38,6 +38,7 @@ function bytesToBase64(bytes) {
 }
 
 let menuItems = contextMenuItems([]);
+let menuLoaded = false;
 let menuChain = Promise.resolve();
 
 function createMenuItem(item) {
@@ -62,6 +63,8 @@ function removeMenuItems() {
 
 async function publishMenu(choices) {
   menuItems = contextMenuItems(choices);
+  menuLoaded = true;
+  await store().set({ sendMenuItems: menuItems });
   await removeMenuItems();
   for (const item of menuItems) await createMenuItem(item);
 }
@@ -111,6 +114,8 @@ async function loadConfig() {
     "targetDeviceId",
     "targetDeviceName",
     "targetPlatform",
+    "targetTextSupported",
+    "targetGestures",
   ]);
   return {
     ...saved,
@@ -119,6 +124,8 @@ async function loadConfig() {
     targetDeviceId: saved.targetDeviceId || "",
     targetDeviceName: saved.targetDeviceName || CLOUD_NAME,
     targetPlatform: saved.targetPlatform || "",
+    targetTextSupported: saved.targetTextSupported !== false,
+    targetGestures: Array.isArray(saved.targetGestures) ? saved.targetGestures : [],
     enrolled: Boolean(saved.deviceId && saved.privateKeyJwk),
   };
 }
@@ -286,7 +293,12 @@ async function listDevices(config) {
 }
 
 async function deliverText(config, text) {
-  if (config.targetDeviceId) return sendToDevice(config, text);
+  if (config.targetDeviceId) {
+    const targetAction = config.targetTextSupported === false && config.targetGestures?.includes("clipboard")
+      ? "clipboard"
+      : "cursor";
+    return sendToDevice({ ...config, targetAction }, text);
+  }
   return pushText(config, text);
 }
 
@@ -317,6 +329,13 @@ async function present(tab, frameId, ok, message) {
 }
 
 chrome.contextMenus.onClicked.addListener(async (info, tab) => {
+  if (!menuLoaded) {
+    const savedMenu = await store().get(["sendMenuItems"]);
+    if (Array.isArray(savedMenu.sendMenuItems) && savedMenu.sendMenuItems.length > 0) {
+      menuItems = savedMenu.sendMenuItems;
+    }
+    menuLoaded = true;
+  }
   const target = menuTarget(info.menuItemId, menuItems);
   if (!target) return;
   const config = await loadConfig();

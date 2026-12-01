@@ -13,6 +13,41 @@ export const DEVICE_ACTIONS = [
   { action: "paste", title: "粘贴到当前窗口" },
 ];
 
+const ALLOWED_GESTURES = new Set(["clipboard", "open-url", "paste"]);
+const ACTION_IDS = new Set(DEVICE_ACTIONS.map((item) => item.action));
+
+export function normalizeGestures(raw) {
+  if (!Array.isArray(raw)) return [];
+  const seen = new Set();
+  const out = [];
+  for (const item of raw) {
+    const name = String(item || "").trim().toLowerCase();
+    if (!name || !ALLOWED_GESTURES.has(name) || seen.has(name)) continue;
+    seen.add(name);
+    out.push(name);
+  }
+  return out;
+}
+
+export function deviceSupportsAction(choice, action) {
+  if (!choice || choice.cloud) return false;
+  const gestures = Array.isArray(choice.gestures) ? choice.gestures : [];
+  const textSupported = choice.textSupported !== false;
+  switch (action) {
+    case "cursor":
+      return textSupported;
+    case "clipboard":
+      return gestures.includes("clipboard");
+    case "open-url":
+    case "search":
+      return gestures.includes("open-url");
+    case "paste":
+      return gestures.includes("paste");
+    default:
+      return false;
+  }
+}
+
 export function prepareDeviceText(text) {
   const normalized = String(text ?? "").replace(/\r\n/g, "\n").replace(/\r/g, "\n");
   if (normalized.trim() === "") return { ok: false, reason: "empty" };
@@ -28,6 +63,9 @@ export function menuTitle(targetName) {
 
 export function destinationHint(choice) {
   if (!choice || choice.cloud) return "所有设备都能看到";
+  if (choice.textSupported === false && Array.isArray(choice.gestures) && choice.gestures.includes("clipboard")) {
+    return "只发到这台设备的剪贴板";
+  }
   return "只发到这台设备，并输入到它的光标处";
 }
 
@@ -47,20 +85,24 @@ export function deviceChoices(devices, selfId) {
       rows.push({ id: dev.id, name, hint: "就是这台浏览器", cloud: false, canSend: false, rank: 3 });
       continue;
     }
-    if (dev.keyboardSupported === false) {
+    const gestures = normalizeGestures(dev.supportedGestures);
+    const textSupported = typeof dev.keyboardTextSupported === "boolean"
+      ? dev.keyboardTextSupported
+      : dev.keyboardSupported !== false;
+    if (dev.keyboardSupported === false || (!textSupported && gestures.length === 0)) {
       rows.push({ id: dev.id, name, hint: "这台设备收不了文字", cloud: false, canSend: false, rank: 3 });
       continue;
     }
     const platform = String(dev.platform || "");
     if (dev.keyboardActive) {
-      rows.push({ id: dev.id, name, platform, hint: "可以接收", cloud: false, canSend: true, receiving: true, rank: 0 });
+      rows.push({ id: dev.id, name, platform, gestures, textSupported, hint: "可以接收", cloud: false, canSend: true, receiving: true, rank: 0 });
       continue;
     }
     if (dev.online) {
-      rows.push({ id: dev.id, name, platform, hint: "在线，此刻没在接收", cloud: false, canSend: true, receiving: false, rank: 1 });
+      rows.push({ id: dev.id, name, platform, gestures, textSupported, hint: "在线，此刻没在接收", cloud: false, canSend: true, receiving: false, rank: 1 });
       continue;
     }
-    rows.push({ id: dev.id, name, platform, hint: "不在线", cloud: false, canSend: false, rank: 2 });
+    rows.push({ id: dev.id, name, platform, gestures, textSupported, hint: "不在线", cloud: false, canSend: false, rank: 2 });
   }
   rows.sort((a, b) => a.rank - b.rank || a.name.localeCompare(b.name, "zh"));
   return [cloud, ...rows.map(({ rank, ...choice }) => choice)];
@@ -70,6 +112,8 @@ export function contextMenuItems(choices) {
   const items = [{ id: "send-cloud-clipboard", deviceId: "", name: CLOUD_NAME, title: "发送到云剪贴板" }];
   for (const choice of choices || []) {
     if (!choice?.canSend || choice.cloud || !choice.id) continue;
+    const supported = DEVICE_ACTIONS.filter((action) => deviceSupportsAction(choice, action.action));
+    if (supported.length === 0) continue;
     const name = [...String(choice.name || "未命名设备")].slice(0, 24).join("").replace(/%/g, "%%");
     const parentId = `send-device:${choice.id}`;
     const device = {
@@ -80,7 +124,7 @@ export function contextMenuItems(choices) {
       title: choice.receiving ? `发送到${name}` : `发送到${name}（未在接收）`,
     };
     items.push(device);
-    for (const action of DEVICE_ACTIONS) {
+    for (const action of supported) {
       items.push({
         id: `${parentId}:${action.action}`,
         parentId,
@@ -97,15 +141,32 @@ export function contextMenuItems(choices) {
 
 export function menuTarget(menuItemId, items) {
   const found = (items || []).find((item) => item.id === menuItemId);
-  if (!found) return null;
-  if (!found.deviceId) return { kind: "cloud", id: "", name: CLOUD_NAME };
-  if (!found.action) return null;
+  if (found) {
+    if (!found.deviceId) return { kind: "cloud", id: "", name: CLOUD_NAME };
+    if (!found.action) return null;
+    return {
+      kind: "device",
+      id: found.deviceId,
+      name: found.name || "这台设备",
+      action: found.action,
+      platform: found.platform || "",
+    };
+  }
+  const id = String(menuItemId || "");
+  if (id === "send-cloud-clipboard") return { kind: "cloud", id: "", name: CLOUD_NAME };
+  if (!id.startsWith("send-device:")) return null;
+  const rest = id.slice("send-device:".length);
+  const sep = rest.lastIndexOf(":");
+  if (sep <= 0) return null;
+  const deviceId = rest.slice(0, sep);
+  const action = rest.slice(sep + 1);
+  if (!deviceId || !ACTION_IDS.has(action)) return null;
   return {
     kind: "device",
-    id: found.deviceId,
-    name: found.name || "这台设备",
-    action: found.action,
-    platform: found.platform || "",
+    id: deviceId,
+    name: "这台设备",
+    action,
+    platform: "",
   };
 }
 
@@ -169,10 +230,15 @@ export function prepareDeviceAction(action, text) {
 }
 
 function deliveryMessage(name, action, platform) {
-  if (action === "clipboard") return `已发给${name}。如果它的剪贴板没有这段文字，请先更新这台设备上的 NetTransfer。`;
-  if (action === "open-url") return `已发给${name}。如果浏览器没有打开，请先更新这台设备上的 NetTransfer。`;
-  if (action === "search") return `已发给${name}。如果浏览器没有打开搜索，请先更新这台设备上的 NetTransfer。`;
-  if (action === "paste") return `已发给${name}。如果当前窗口没有粘贴，请先更新这台设备上的 NetTransfer。`;
+  if (action === "clipboard") return `已复制到${name}的剪贴板`;
+  if (action === "open-url") return `已在${name}的浏览器打开链接`;
+  if (action === "search") return `已在${name}的浏览器打开搜索`;
+  if (action === "paste") {
+    if (applePlatform(platform)) {
+      return `已粘贴到${name}。如果当前窗口没有粘贴，请在这台 Mac 的 NetTransfer 里允许「辅助功能」（文字已放入剪贴板）。`;
+    }
+    return `已粘贴到${name}`;
+  }
   if (applePlatform(platform)) {
     return `已发到${name}。如果光标处没有文字，请在这台 Mac 的 NetTransfer 里允许「辅助功能」。`;
   }

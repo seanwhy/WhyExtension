@@ -15,8 +15,24 @@ import { MENU_ID } from "../send-flow.js";
 
 const devices = [
   { id: "self", displayName: "家里的 Chrome", keyboardSupported: false, online: true },
-  { id: "win", displayName: "书房的 Windows", platform: "windows", keyboardSupported: true, keyboardActive: true, online: true },
-  { id: "mac", displayName: "客厅的 Mac", platform: "darwin", keyboardSupported: true, online: true },
+  {
+    id: "win",
+    displayName: "书房的 Windows",
+    platform: "windows",
+    keyboardSupported: true,
+    keyboardActive: true,
+    keyboardTextSupported: true,
+    supportedGestures: ["clipboard", "open-url", "paste"],
+    online: true,
+  },
+  {
+    id: "mac",
+    displayName: "客厅的 Mac",
+    platform: "darwin",
+    keyboardSupported: true,
+    supportedGestures: ["clipboard", "open-url", "paste"],
+    online: true,
+  },
   { id: "old", displayName: "出差电脑", keyboardSupported: true, online: false },
   { id: "phone", displayName: "手机", keyboardSupported: false, online: true },
   { id: "gone", displayName: "已撤销", revoked: true, keyboardSupported: true, online: true },
@@ -89,8 +105,69 @@ test("the right-click menu keeps the cloud board and device names, then offers a
   });
   assert.equal(menuTarget("send-device:mac:clipboard", items).platform, "darwin");
   assert.equal(menuTarget("missing", items), null);
-  const percent = contextMenuItems([{ id: "p", name: "100% 完成", cloud: false, canSend: true, receiving: true, platform: "windows" }]);
+  const percent = contextMenuItems([{
+    id: "p",
+    name: "100% 完成",
+    cloud: false,
+    canSend: true,
+    receiving: true,
+    platform: "windows",
+    gestures: ["clipboard", "open-url", "paste"],
+    textSupported: true,
+  }]);
   assert.equal(percent[1].title, "发送到100%% 完成");
+});
+
+test("legacy and partial-capability devices hide unsupported actions", () => {
+  const choices = deviceChoices([
+    { id: "legacy", displayName: "旧版电脑", platform: "windows", keyboardSupported: true, online: true },
+    {
+      id: "wayland",
+      displayName: "Ubuntu Wayland",
+      platform: "linux",
+      keyboardSupported: true,
+      keyboardActive: true,
+      keyboardTextSupported: false,
+      supportedGestures: ["clipboard", "open-url"],
+      online: true,
+    },
+    { id: "nas", displayName: "NAS", platform: "linux", keyboardSupported: false, online: true },
+  ], "self");
+
+  assert.equal(choices.find((c) => c.id === "nas").canSend, false);
+  const wayland = choices.find((c) => c.id === "wayland");
+  assert.equal(wayland.canSend, true);
+  assert.equal(destinationHint(wayland), "只发到这台设备的剪贴板");
+
+  const items = contextMenuItems(choices);
+  assert.deepEqual(
+    items.filter((item) => item.parentId === "send-device:legacy").map((item) => item.title),
+    ["复制到光标"],
+  );
+  assert.deepEqual(
+    items.filter((item) => item.parentId === "send-device:wayland").map((item) => item.title),
+    ["复制到剪贴板", "在浏览器打开链接", "在浏览器搜索这段文字"],
+  );
+  assert.equal(items.some((item) => item.deviceId === "nas"), false);
+});
+
+test("menuTarget recovers device action when MV3 worker wakes with empty in-memory menuItems", () => {
+  assert.deepEqual(menuTarget("send-device:mac:cursor", []), {
+    kind: "device",
+    id: "mac",
+    name: "这台设备",
+    action: "cursor",
+    platform: "",
+  });
+  assert.deepEqual(menuTarget("send-device:dev:with:colons:open-url", []), {
+    kind: "device",
+    id: "dev:with:colons",
+    name: "这台设备",
+    action: "open-url",
+    platform: "",
+  });
+  assert.equal(menuTarget("send-device:mac", []), null);
+  assert.equal(menuTarget("missing", []), null);
 });
 
 test("each device action prepares only the text that action can send", () => {
@@ -115,9 +192,25 @@ test("delivery only counts when the device is receiving", () => {
     deliverResult({ name: "客厅的 Mac", status: 200, accepted: 1, receiverActive: true, action: "cursor", platform: "darwin" }).message,
     /辅助功能/,
   );
-  assert.match(
+  assert.equal(
     deliverResult({ name: "书房的 Windows", status: 200, accepted: 1, receiverActive: true, action: "clipboard", platform: "windows" }).message,
-    /剪贴板没有这段文字/,
+    "已复制到书房的 Windows的剪贴板",
+  );
+  assert.equal(
+    deliverResult({ name: "书房的 Windows", status: 200, accepted: 1, receiverActive: true, action: "open-url", platform: "windows" }).message,
+    "已在书房的 Windows的浏览器打开链接",
+  );
+  assert.equal(
+    deliverResult({ name: "书房的 Windows", status: 200, accepted: 1, receiverActive: true, action: "search", platform: "windows" }).message,
+    "已在书房的 Windows的浏览器打开搜索",
+  );
+  assert.equal(
+    deliverResult({ name: "书房的 Windows", status: 200, accepted: 1, receiverActive: true, action: "paste", platform: "windows" }).message,
+    "已粘贴到书房的 Windows",
+  );
+  assert.match(
+    deliverResult({ name: "客厅的 Mac", status: 200, accepted: 1, receiverActive: true, action: "paste", platform: "darwin" }).message,
+    /辅助功能.*剪贴板/,
   );
   assert.equal(deliverResult({ name: "书房的 Windows", status: 200, accepted: 1, receiverActive: false }).ok, false);
   assert.match(deliverResult({ name: "书房的 Windows", status: 200, accepted: 0 }).message, /没发到书房的 Windows/);
